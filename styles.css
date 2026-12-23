@@ -588,7 +588,11 @@ input[type="date"]::-webkit-calendar-picker-indicator { opacity: .5; cursor: poi
 .share-msg { margin: 0; font-family: var(--f-hand); font-weight: 700; font-size: 1.1rem; color: var(--pink-deep); }
 .share-msg:empty { display: none; }
 .share .btn:disabled { opacity: .55; cursor: progress; }
-#shareLeave { justify-self: start; padding-left: 0; }
+#shareOn { display: grid; gap: 8px; }
+#shareOn[hidden] { display: none; }
+#shareLeave, #shareDelete { justify-self: start; padding-left: 0; text-align: left; }
+.share-devices { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: .88rem; color: var(--ink-soft); }
+.share-devices li { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 36px; }
 
 /* a tiny dot on ♡ us: green = synced, amber = syncing/offline, red = trouble */
 #namesBtn { position: relative; }

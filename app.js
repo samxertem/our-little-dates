@@ -3,6 +3,7 @@
 const COSTS = ['free', 'cheap', 'comfy', 'splurge'];
 const MAX_STICKERS = 3;
 const MAX_PHOTOS = 6;
+const MY_PERSON = 'my person'; // the second name, until you write the real one
 const PHOTO_NAME = /^[a-z0-9-]+\.jpg$/;
 const SEASON_CYCLE = ['auto', 'spring', 'summer', 'autumn', 'winter', 'off'];
 const $ = (sel) => document.querySelector(sel);
@@ -47,7 +48,7 @@ function seed() {
   const ex = { example: true };
   return {
     version: 1,
-    names: { a: 'me', b: 'her' },
+    names: { a: 'me', b: MY_PERSON },
     ideas: [
       blankIdea({ ...ex, title: 'clay date', note: 'pottery class or air-dry clay at home, make each other something tiny', who: 'b', tags: ['cozy', 'artsy'], cost: 2, theme: 'strawberry', stickers: ['heart'], createdAt: t }),
       blankIdea({ ...ex, title: 'guinness date', note: 'find the best pint in town and rate the foam', who: 'a', tags: ['night out'], cost: 1, theme: 'pond', stickers: ['mug'], createdAt: t - 1 }),
@@ -61,7 +62,7 @@ function normalize(raw) {
   const base = raw && Array.isArray(raw.ideas) ? raw : seed();
   return {
     version: 1,
-    names: { a: base.names?.a || 'me', b: base.names?.b || 'her' },
+    names: { a: base.names?.a || 'me', b: base.names?.b || MY_PERSON },
     settings: { season: SEASON_CYCLE.includes(base.settings?.season) ? base.settings.season : 'auto' },
     mochi: { pets: Number(base.mochi?.pets) || 0 },
     ideas: base.ideas.map((i) => ({
@@ -513,7 +514,7 @@ $('#namesBtn').addEventListener('click', async () => {
 $('#namesForm').addEventListener('submit', (e) => {
   e.preventDefault();
   const f = e.target.elements;
-  data.names = { a: f.a.value.trim() || 'me', b: f.b.value.trim() || 'her' };
+  data.names = { a: f.a.value.trim() || 'me', b: f.b.value.trim() || MY_PERSON };
   save();
   closeOverlay($('#namesOverlay'));
   render();

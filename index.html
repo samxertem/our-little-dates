@@ -58,7 +58,7 @@
           <input name="title" maxlength="80" placeholder="clay date, guinness date…" required></label>
         <div class="field"><span>whose idea?</span><div class="seg" id="whoSeg"></div></div>
         <label class="field"><span>the plan</span>
-          <textarea name="note" rows="3" placeholder="where, what to bring, little details…"></textarea></label>
+          <textarea name="note" rows="3" maxlength="5000" placeholder="where, what to bring, little details…"></textarea></label>
         <div class="row">
           <label class="field"><span>tags</span><input name="tags" placeholder="cozy, rainy day, outside"></label>
           <div class="field"><span>cost</span><div class="seg" id="costSeg"></div></div>
@@ -73,7 +73,7 @@
         <div class="done-fields" id="doneFields" hidden>
           <label class="field"><span>when?</span><input type="date" name="doneDate"></label>
           <label class="field"><span>a little memory</span>
-            <textarea name="memory" rows="3" placeholder="the best part was…"></textarea></label>
+            <textarea name="memory" rows="3" maxlength="5000" placeholder="the best part was…"></textarea></label>
         </div>
       </div>
       <footer class="modal-foot">
@@ -120,14 +120,15 @@
       <div class="modal-body">
         <h2 class="modal-title">who are we? ♡</h2>
         <label class="field"><span id="nameLabelA">you</span><input name="a" maxlength="20"></label>
-        <label class="field"><span id="nameLabelB">her</span><input name="b" maxlength="20"></label>
+        <label class="field"><span id="nameLabelB">your person ♡</span><input name="b" maxlength="20"></label>
 
         <section class="share" id="share" hidden>
           <h3 class="share-title">our shared board <span class="share-pill" id="sharePill"></span></h3>
           <div id="shareOff">
             <p class="share-text">share this board between your phones, so you both see every date ♡</p>
             <button type="button" class="btn btn-pink share-start" id="shareStart">start sharing</button>
-            <p class="share-or">or, if she already started:</p>
+            <p class="hint">by sharing you agree to the <a href="https://github.com/samxertem/our-little-dates/blob/main/docs/terms.md" target="_blank" rel="noopener">terms</a></p>
+            <p class="share-or">or, if your person already started:</p>
             <div class="share-join">
               <input id="shareCode" placeholder="MOCHI-XXXX-XXXX" maxlength="20" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="invite code">
               <button type="button" class="btn btn-soft" id="shareJoin">join</button>
@@ -136,7 +137,10 @@
           <div id="shareOn" hidden>
             <p class="share-text">on the other phone, open <b>♡ us</b> and join with:</p>
             <p class="share-code" id="shareCodeShow"></p>
+            <p class="share-or">devices on this board:</p>
+            <ul class="share-devices" id="shareDevices"></ul>
             <button type="button" class="btn-text danger" id="shareLeave">stop sharing on this device</button>
+            <button type="button" class="btn-text danger" id="shareDelete">delete the shared board for everyone</button>
           </div>
           <p class="share-msg" id="shareMsg" role="status"></p>
         </section>
