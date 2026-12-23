@@ -1,5 +1,5 @@
 // Electron "main" process: opens the window and reads/writes the dates file + photos.
-const { app, BrowserWindow, ipcMain, protocol, net } = require('electron');
+const { app, BrowserWindow, ipcMain, protocol, net, shell } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const crypto = require('node:crypto');
@@ -108,6 +108,11 @@ function createWindow() {
       // previews render off-screen, so they work even while the display is asleep
       offscreen: Boolean(process.env.DATES_SNAPSHOT),
     },
+  });
+  // links (the privacy policy) open in the normal browser, never in a window of ours
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (url.startsWith('https://')) shell.openExternal(url);
+    return { action: 'deny' };
   });
   win.loadFile('index.html');
 
