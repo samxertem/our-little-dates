@@ -24,6 +24,7 @@
     cursor: null,       // server time of the newest change we've pulled
     known: {},          // id -> fingerprint of that idea as last saved/synced (spots edits)
     dirty: {},          // id -> true: changed here, not on the board yet
+    base: {},           // id -> fingerprint both sides last agreed on, while it's dirty (for merging)
     tombstones: {},     // id -> { id, deleted, updatedAt }: deleted here, not on the board yet
     metaKnown: '', metaAt: 0, metaDirty: false,
     uploaded: [],       // photo names already on the board
@@ -51,14 +52,42 @@
   }
 
   // ---------- ✿ when you both changed the same date ✿ ----------
-  // `mine` is this device's version, `theirs` came from the board. Either one may be a
-  // deleted marker: { id, deleted: true, updatedAt }. Every version has `updatedAt` (ms,
-  // the device's clock when it was edited). Return the version to keep — one of the two,
-  // or a new object combining them (give it a fresh updatedAt if you build a new one).
-  function mergeIdea(mine, theirs) {
-    // TODO: decide how a clash between the two of you gets settled.
-    // For now: whichever edit happened last wins completely.
-    return (theirs.updatedAt || 0) > (mine.updatedAt || 0) ? theirs : mine;
+  // `mine` is this device's version, `theirs` came from the board, `base` is what it looked like
+  // when both last agreed (null if unknown). Either one may be a deleted marker:
+  // { id, deleted: true, updatedAt }. Goes field by field: what only one of you changed is kept,
+  // and where you both changed it, words are kept from both and the newest edit decides the rest.
+  function mergeIdea(mine, theirs, base) {
+    const newest = (theirs.updatedAt || 0) > (mine.updatedAt || 0) ? theirs : mine;
+    if (mine.deleted || theirs.deleted) {
+      if (mine.deleted && theirs.deleted) return theirs;
+      const alive = mine.deleted ? theirs : mine;
+      if (!base) return newest;
+      // an edit beats a delete: a memory someone just wrote shouldn't vanish
+      return fingerprint(alive) === stable(base) ? (mine.deleted ? mine : theirs) : alive;
+    }
+    if (!base) return newest;
+    const same = (a, b) => stable(a) === stable(b);
+    const out = {};
+    for (const k of new Set([...Object.keys(theirs), ...Object.keys(mine)])) {
+      const [m, t, b] = [mine[k], theirs[k], base[k]];
+      if (same(m, t) || same(m, b)) out[k] = t;
+      else if (same(t, b)) out[k] = m;
+      else if (k === 'note' || k === 'memory') out[k] = bothTexts(t || '', m || '');
+      else if (Array.isArray(m) && Array.isArray(t)) { // tags, stickers, photos: everyone's additions, minus what I took off
+        const was = Array.isArray(b) ? b : [];
+        out[k] = [...new Set([...t.filter((x) => m.includes(x) || !was.includes(x)), ...m.filter((x) => !was.includes(x))])];
+      } else out[k] = newest[k];
+    }
+    out.updatedAt = Math.max(Date.now(), mine.updatedAt || 0, theirs.updatedAt || 0);
+    return out;
+  }
+  const bothTexts = (a, b) => (a.includes(b) ? a : b.includes(a) ? b : `${a}\n${b}`);
+
+  // this date matches the board again
+  function settle(id) { delete meta.dirty[id]; delete meta.tombstones[id]; delete meta.base[id]; }
+  function markDirty(id) {
+    if (!meta.dirty[id] && meta.known[id]) meta.base[id] = meta.known[id];
+    meta.dirty[id] = true;
   }
 
   // ---------- noticing changes made on this device ----------
@@ -71,16 +100,16 @@
       const fp = fingerprint(idea);
       if (meta.known[idea.id] !== fp) {
         idea.updatedAt = now; // stamped onto the idea itself, so it travels with it
+        markDirty(idea.id);
         meta.known[idea.id] = fp;
-        meta.dirty[idea.id] = true;
         delete meta.tombstones[idea.id];
       }
     }
     for (const id of Object.keys(meta.known)) {
       if (seen.has(id)) continue;
+      markDirty(id);
       delete meta.known[id];
       meta.tombstones[id] = { id, deleted: true, updatedAt: now };
-      meta.dirty[id] = true;
     }
     const m = stable(metaOf(data));
     if (m !== meta.metaKnown) { meta.metaKnown = m; meta.metaAt = now; meta.metaDirty = true; }
@@ -98,15 +127,42 @@
   }
 
   // A brand-new sign-in (app data cleared, reinstall…) isn't on the board yet: rejoin with our code.
+  // Says false when there's no way back: the board was deleted, or this device was taken off it.
   async function ensureMember() {
     const { fresh } = await ensureSession();
     if (!fresh) {
       const { data, error } = await db.from('boards').select('id').eq('id', meta.boardId).maybeSingle();
       if (error) throw error;
-      if (data) return;
+      if (data) return true;
     }
     const { error } = await db.rpc('join_board', { code: meta.code });
+    if (error && /no board with that code/i.test(error.message)) return false;
     if (error) throw error;
+    return true;
+  }
+
+  // Stop sharing here. Every date and photo on this device stays.
+  async function forget(why = '') {
+    stopListening();
+    meta = { ...blankMeta(), me: meta.me }; // still the same person, just not sharing
+    await saveLocal();
+    setStatus('off', why);
+  }
+
+  // The photos of a closing board, then the board. Any device on it can finish the job,
+  // so it still gets done if the one that asked went offline halfway.
+  async function finishDeleting(boardId) {
+    for (;;) {
+      const { data: files, error } = await db.storage.from('photos').list(boardId, { limit: 100 });
+      if (error) throw error;
+      if (!files.length) break;
+      const { data: gone, error: e2 } = await db.storage.from('photos').remove(files.map((f) => `${boardId}/${f.name}`));
+      if (e2) throw e2;
+      if (!gone?.length) throw new Error("couldn't remove the photos");
+    }
+    const { error } = await db.rpc('delete_board', { board: boardId });
+    if (error && !/not on that board/i.test(error.message)) throw error; // the other device got there first
+    await db.auth.signOut({ scope: 'local' }).catch(() => {}); // its anonymous id is gone too
   }
 
   // ---------- one round of syncing: fetch → merge → push → photos ----------
@@ -114,17 +170,19 @@
   async function fetchRemote() {
     const rows = [];
     let cursor = meta.cursor;
+    // look back a few seconds further than needed: two saves at once can land out of order
+    const since = cursor && new Date(Date.parse(cursor) - 10_000).toISOString();
     for (;;) {
       let q = db.from('ideas').select('id, data, deleted, synced_at').eq('board_id', meta.boardId)
-        .order('synced_at', { ascending: true }).limit(PAGE);
-      if (cursor) q = q.gt('synced_at', cursor);
+        .order('synced_at', { ascending: true }).order('id', { ascending: true }).range(rows.length, rows.length + PAGE - 1);
+      if (since) q = q.gt('synced_at', since);
       const { data: page, error } = await q;
       if (error) throw error;
       rows.push(...page);
       if (page.length) cursor = page[page.length - 1].synced_at;
       if (page.length < PAGE) break;
     }
-    const { data: board, error } = await db.from('boards').select('meta, meta_updated_at').eq('id', meta.boardId).maybeSingle();
+    const { data: board, error } = await db.from('boards').select('invite_code, closing_at, meta, meta_updated_at').eq('id', meta.boardId).maybeSingle();
     if (error) throw error;
     return { rows, cursor, board };
   }
@@ -135,6 +193,7 @@
     let changed = false;
     for (const row of rows) changed = applyRemote(row) || changed;
     meta.cursor = cursor;
+    if (board) meta.code = board.invite_code; // it changes when a device is taken off the board
     if (board && Number(board.meta_updated_at) > meta.metaAt) {
       const theirs = board.meta || {};
       const pets = Math.max(Number(current.mochi?.pets) || 0, Number(theirs.mochi?.pets) || 0); // pets only ever add up
@@ -160,10 +219,15 @@
 
     let keep = theirs;
     if (mine && meta.dirty[id]) {
-      if (fingerprint(mine) === fingerprint(theirs)) { delete meta.dirty[id]; delete meta.tombstones[id]; } // our own echo
-      else keep = mergeIdea(mine, theirs) || theirs;
+      if (fingerprint(mine) !== fingerprint(theirs)) keep = mergeIdea(mine, theirs, meta.base[id] ? JSON.parse(meta.base[id]) : null);
+      if (fingerprint(keep) === fingerprint(theirs)) keep = theirs;
     }
-    if (keep === theirs) { delete meta.dirty[id]; delete meta.tombstones[id]; } else meta.dirty[id] = true;
+    if (keep === theirs) settle(id);
+    else {
+      meta.dirty[id] = true;
+      if (theirs.deleted) delete meta.base[id]; else meta.base[id] = fingerprint(theirs); // that's merged in now
+      if (!keep.deleted) delete meta.tombstones[id];
+    }
 
     if (keep.deleted) {
       if (idx < 0) return false;
@@ -196,7 +260,9 @@
       }
       for (const id of Object.keys(sent)) {
         const now = meta.tombstones[id] ? 'deleted' : meta.known[id];
-        if (now === sent[id]) { delete meta.dirty[id]; delete meta.tombstones[id]; }
+        if (now === sent[id]) settle(id);
+        else if (sent[id] === 'deleted') delete meta.base[id];
+        else meta.base[id] = sent[id]; // edited again meanwhile: the board has what we just sent
       }
     }
     if (meta.metaDirty) {
@@ -219,6 +285,7 @@
         const bytes = await local.readPhoto(name);
         if (!bytes) continue;
         const { error } = await db.storage.from('photos').upload(path, bytes, { contentType: 'image/jpeg', upsert: false });
+        if (error && /row-level security/i.test(error.message)) throw new Error('the shared board has no room for more photos');
         if (error && !/exist|duplicate/i.test(error.message)) throw error; // "already there" is fine
         uploaded.add(name);
       } else if (!here) {
@@ -234,6 +301,7 @@
     return gotNew;
   }
 
+  const ENDED = 'this device is no longer on the shared board. everything on it is still saved here ♡';
   let running = false;
   let again = false;
   async function syncNow() {
@@ -245,9 +313,11 @@
       do {
         again = false;
         if (!navigator.onLine) { setStatus('offline'); return; }
-        await ensureMember();
+        if (!(await ensureMember())) { await forget(ENDED); return; }
         listen();
-        applyRemoteAll(await fetchRemote());
+        const remote = await fetchRemote();
+        if (remote.board?.closing_at) { await finishDeleting(meta.boardId); await forget(ENDED); return; }
+        applyRemoteAll(remote);
         await push();
         const newPhotos = await syncPhotos();
         await saveLocal();
@@ -359,14 +429,41 @@
 
       // This device stops sharing; its copy of everything stays right here.
       async leave() {
-        stopListening();
         try {
           const { data } = await db.auth.getUser();
           if (data?.user) await db.from('board_members').delete().eq('board_id', meta.boardId).eq('user_id', data.user.id);
         } catch { /* offline: the board just keeps a stale member, harmless */ }
-        meta = { ...blankMeta(), me: meta.me }; // still the same person, just not sharing
+        await forget();
+      },
+
+      // Every device on the board: [{ id, joinedAt, here }], oldest first.
+      async devices() {
+        const { data: s } = await db.auth.getSession();
+        const { data, error } = await db.from('board_members').select('user_id, joined_at')
+          .eq('board_id', meta.boardId).order('joined_at', { ascending: true });
+        if (error) throw error;
+        return data.map((d) => ({ id: d.user_id, joinedAt: d.joined_at, here: d.user_id === s.session?.user.id }));
+      },
+
+      // Takes another device off the board; the invite code changes so it can't come back.
+      async removeDevice(id) {
+        const { data: code, error } = await db.rpc('remove_device', { board: meta.boardId, device: id });
+        if (error) throw error;
+        meta.code = code;
         await saveLocal();
-        setStatus('off');
+        return code;
+      },
+
+      // Deletes the online board for everyone on it. Each device keeps its own copy.
+      async deleteBoard() {
+        while (running) await new Promise((r) => setTimeout(r, 100)); // let a sync finish first
+        running = true;
+        try {
+          const { error } = await db.rpc('close_board', { board: meta.boardId });
+          if (error) throw error;
+          await finishDeleting(meta.boardId);
+          await forget();
+        } finally { running = false; }
       },
     },
   };
