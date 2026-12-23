@@ -1,6 +1,6 @@
 # Privacy Policy — our little dates
 
-**Effective date:** 15 November 2026
+**Effective date:** 23 December 2026
 
 "our little dates" (the **app**) is a small, personal app for keeping a board of date ideas,
 memories and photos with your partner. It has no ads, no analytics and no tracking.
@@ -29,6 +29,8 @@ When you use the app, it saves what you create in the app's private storage on y
 
 This information does not leave your device unless you turn on sharing (section 2).
 Uninstalling the app deletes it from the device.
+On Android the app keeps itself out of Google's cloud backup. On iPhone and iPad, your own iCloud or
+computer backup of the device may include it, depending on your settings.
 
 ## 2. Optional: the shared board
 
@@ -78,8 +80,11 @@ On iPhone/iPad the app may ask for camera access if you choose to take a new pho
 - **"Stop sharing on this device"** (in ♡ us) disconnects that device from the board. The
   information already on the device stays there.
 - **Deleting a date while sharing** removes its content from the shared board as well.
-- **Deleting a whole shared board** (all its dates, photos and the anonymous device identifiers):
-  contact the developer (section 6) from either partner's side, and it will be deleted within 30 days.
+- **"Delete the shared board for everyone"** (in ♡ us) deletes the online board: all its dates, photos
+  and the anonymous device identifiers. Each device keeps its own copy.
+- **Removing a device** (in ♡ us) takes it off the board and changes the invite code.
+- If you can't open the app anymore, contact the developer (section 6) and the board will be
+  deleted within 30 days. Include its invite code, so the right one is found.
 
 Shared boards are kept for as long as you use them, or until you ask for them to be deleted.
 
@@ -93,8 +98,10 @@ You can ask for a copy of your shared board's data, or for it to be corrected or
 at any time. Depending on where you live (for example under the GDPR in the EU or the KVKK in
 Türkiye), you may have further rights, which we will respect.
 
-**Contact:** the developer email shown on the app's Google Play Store page, or open an issue at
+**Contact:** the developer or support contact on the app's store page, or open an issue at
 [github.com/samxertem/our-little-dates](https://github.com/samxertem/our-little-dates/issues).
+
+Issues are public, so please don't post your invite code or anything private there.
 
 ## 7. Changes to this policy
 
