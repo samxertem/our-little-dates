@@ -31,6 +31,15 @@ create table if not exists public.ideas (
   updated_by uuid,
   primary key (board_id, id)
 );
+-- set once someone asks to delete the whole board; its photos go first, then the board itself
+alter table public.boards add column if not exists closing_at timestamptz;
+
+-- sensible ceilings, so nobody can fill the database through the app
+alter table public.boards drop constraint if exists boards_meta_size;
+alter table public.boards add constraint boards_meta_size check (octet_length(meta::text) <= 8192);
+alter table public.ideas drop constraint if exists ideas_data_size;
+alter table public.ideas add constraint ideas_data_size check (octet_length(data::text) <= 65536);
+
 create index if not exists ideas_board_synced on public.ideas (board_id, synced_at);
 
 -- the server stamps who/when, so a device can't fake it
@@ -44,6 +53,20 @@ end $$;
 drop trigger if exists stamp_idea on public.ideas;
 create trigger stamp_idea before insert or update on public.ideas
   for each row execute function public.stamp_idea();
+
+-- 2000 dates per board. (An upsert of an existing date also passes through here, so let those by.)
+create or replace function public.limit_ideas() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if not exists (select 1 from public.ideas where board_id = new.board_id and id = new.id)
+     and (select count(*) from public.ideas where board_id = new.board_id) >= 2000 then
+    raise exception 'this board is full';
+  end if;
+  return new;
+end $$;
+drop trigger if exists limit_ideas on public.ideas;
+create trigger limit_ideas before insert on public.ideas
+  for each row execute function public.limit_ideas();
 
 -- ---------- who's on which board ----------
 -- security definer so the policies below can ask without tripping over their own rules
@@ -62,6 +85,24 @@ language sql stable security definer set search_path = '' as $$
     select 1 from public.board_members m
     where m.board_id::text = split_part(object_name, '/', 1) and m.user_id = (select auth.uid())
   );
+$$;
+
+-- photos can be added while the board is open and has room (1000 photos)…
+create or replace function public.can_add_photo(object_name text) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select public.is_board_member_path(object_name)
+    and exists (select 1 from public.boards b
+                where b.id::text = split_part(object_name, '/', 1) and b.closing_at is null)
+    and (select count(*) from storage.objects o
+         where o.bucket_id = 'photos' and split_part(o.name, '/', 1) = split_part(object_name, '/', 1)) < 1000;
+$$;
+
+-- …and removed only while the whole board is being deleted
+create or replace function public.can_remove_photo(object_name text) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select public.is_board_member_path(object_name)
+    and exists (select 1 from public.boards b
+                where b.id::text = split_part(object_name, '/', 1) and b.closing_at is not null);
 $$;
 
 -- ---------- row level security ----------
@@ -149,7 +190,7 @@ declare
 begin
   if me is null then raise exception 'not signed in'; end if;
   select id into b from public.boards
-  where invite_code = upper(regexp_replace(coalesce(code, ''), '\s', '', 'g'));
+  where invite_code = upper(regexp_replace(coalesce(code, ''), '\s', '', 'g')) and closing_at is null;
   if b is null then raise exception 'no board with that code'; end if;
   if not exists (select 1 from public.board_members where board_id = b and user_id = me)
      and (select count(*) from public.board_members where board_id = b) >= 8 then
@@ -159,14 +200,67 @@ begin
   return b;
 end $$;
 
+-- Takes another device off the board. The code changes too, or that device could walk right back in.
+create or replace function public.remove_device(board uuid, device uuid) returns text
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  me uuid := (select auth.uid());
+  fresh text;
+begin
+  if not public.is_board_member(board) then raise exception 'not on that board'; end if;
+  if device = me then raise exception 'use stop sharing for this device'; end if;
+  delete from public.board_members where board_id = board and user_id = device;
+  loop
+    fresh := public.new_invite_code();
+    begin
+      update public.boards set invite_code = fresh where id = board;
+      return fresh;
+    exception when unique_violation then -- just roll again
+    end;
+  end loop;
+end $$;
+
+-- Deleting a whole board, in two steps because photo files can only be removed through the
+-- storage service: close_board, then the app removes the photos, then delete_board.
+create or replace function public.close_board(board uuid) returns void
+language plpgsql volatile security definer set search_path = '' as $$
+begin
+  if not public.is_board_member(board) then raise exception 'not on that board'; end if;
+  update public.boards set closing_at = coalesce(closing_at, now()) where id = board;
+end $$;
+
+create or replace function public.delete_board(board uuid) returns void
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  devices uuid[];
+begin
+  if not public.is_board_member(board) then raise exception 'not on that board'; end if;
+  if not exists (select 1 from public.boards where id = board and closing_at is not null) then
+    raise exception 'close the board first';
+  end if;
+  if exists (select 1 from storage.objects
+             where bucket_id = 'photos' and split_part(name, '/', 1) = board::text) then
+    raise exception 'there are still photos on that board';
+  end if;
+  select array_agg(user_id) into devices from public.board_members where board_id = board;
+  delete from public.boards where id = board; -- dates and members go with it
+  -- the anonymous device ids too, unless a device is also on another board
+  delete from auth.users u where u.id = any (devices) and u.is_anonymous
+    and not exists (select 1 from public.board_members m where m.user_id = u.id);
+end $$;
+
+revoke all on function public.limit_ideas(), public.remove_device(uuid, uuid), public.close_board(uuid),
+  public.delete_board(uuid), public.can_add_photo(text), public.can_remove_photo(text) from public, anon;
+grant execute on function public.remove_device(uuid, uuid), public.close_board(uuid),
+  public.delete_board(uuid), public.can_add_photo(text), public.can_remove_photo(text) to authenticated;
 revoke all on function public.new_invite_code(), public.create_board(jsonb), public.join_board(text),
   public.is_board_member(uuid), public.is_board_member_path(text) from public, anon;
 grant execute on function public.create_board(jsonb), public.join_board(text),
   public.is_board_member(uuid), public.is_board_member_path(text) to authenticated;
 
 -- ---------- photos ----------
--- Private bucket; files live at "<board id>/<name>.jpg". Photos are never changed or deleted
--- from the app (same promise as on the computer: a memory is never lost by accident).
+-- Private bucket; files live at "<board id>/<name>.jpg". Photos are never changed, and only
+-- deleted together with their whole board (so a memory is never lost by accident).
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values ('photos', 'photos', false, 10485760, array['image/jpeg'])
 on conflict (id) do nothing;
@@ -179,8 +273,11 @@ create policy "members add board photos" on storage.objects
   for insert to authenticated with check (
     bucket_id = 'photos'
     and name ~ '^[0-9a-f-]{36}/[a-z0-9-]+\.jpg$'
-    and public.is_board_member_path(name)
+    and public.can_add_photo(name)
   );
+drop policy if exists "photos go with their board" on storage.objects;
+create policy "photos go with their board" on storage.objects
+  for delete to authenticated using (bucket_id = 'photos' and public.can_remove_photo(name));
 
 -- ---------- live updates ----------
 do $$
