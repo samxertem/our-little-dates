@@ -1,0 +1,29 @@
+# Builds the iphone/ipad app (unsigned) on a Mac, to catch problems without owning one.
+name: ios build
+on:
+  push:
+    branches: [main]
+    paths: ['ios/**', 'package*.json', 'capacitor.config.json', 'scripts/build-web.mjs', '.github/workflows/ios.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+        env: { ELECTRON_SKIP_BINARY_DOWNLOAD: 1 }
+      - run: npm run build:web && npx cap sync ios
+      - run: xcodebuild -version
+      - run: >
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release
+          -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO -quiet build
+      - name: the app has its page and its privacy manifest
+        run: |
+          app=build/Build/Products/Release-iphoneos/App.app
+          test -f "$app/PrivacyInfo.xcprivacy" && test -f "$app/public/index.html"
+          plutil -lint "$app/PrivacyInfo.xcprivacy"
